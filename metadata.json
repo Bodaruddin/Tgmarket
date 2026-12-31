@@ -1,0 +1,6 @@
+{
+  "name": "TeleMarket",
+  "description": "AI-powered Telegram digital product marketing automation bot and control studio with Gemini AI, Supabase SQL backend, and Telegraf deployment package.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
