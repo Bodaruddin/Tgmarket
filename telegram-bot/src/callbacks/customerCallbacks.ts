@@ -4,6 +4,10 @@ import { listProducts } from '../services/productService';
 import { setMarketingConsent } from '../services/customerService';
 import { supabase } from '../config/supabase';
 
+type InlineBtn =
+  | ReturnType<typeof Markup.button.url>
+  | ReturnType<typeof Markup.button.callback>;
+
 export function registerCustomerCallbacks(bot: Telegraf) {
   bot.action('cust_home', async (ctx) => {
     await ctx.answerCbQuery();
@@ -17,10 +21,10 @@ export function registerCustomerCallbacks(bot: Telegraf) {
     await ctx.answerCbQuery();
     const page = Number(ctx.match[1] ?? 0);
     const { items, total } = await listProducts(true, page, 4);
-    const buttons = items.map((p) => [
+    const buttons: InlineBtn[][] = items.map((p) => [
       Markup.button.url(`${p.title} — ₹${p.price_inr}`, p.purchase_url),
     ]);
-    const nav = [];
+    const nav: InlineBtn[] = [];
     if (page > 0) nav.push(Markup.button.callback('« Prev', `cust_products_${page - 1}`));
     if ((page + 1) * 4 < total) nav.push(Markup.button.callback('Next »', `cust_products_${page + 1}`));
     if (nav.length) buttons.push(nav);
@@ -40,7 +44,7 @@ export function registerCustomerCallbacks(bot: Telegraf) {
       .eq('is_active', true)
       .not('offer_tag', 'is', null)
       .limit(5);
-    const rows = (data ?? []).map((p: any) => [
+    const rows: InlineBtn[][] = (data ?? []).map((p: any) => [
       Markup.button.url(`${p.title} (${p.offer_tag}) — ₹${p.price_inr}`, p.purchase_url),
     ]);
     rows.push([Markup.button.callback('« Back', 'cust_home')]);
