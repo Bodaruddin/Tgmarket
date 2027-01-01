@@ -13,6 +13,11 @@ import { startCampaignScheduler, stopCampaignScheduler } from './jobs/campaignSc
 
 const bot = new Telegraf(env.TELEGRAM_BOT_TOKEN);
 
+// Global error guard so a single handler error never crashes the server
+bot.catch((err, ctx) => {
+  logger.error(`Unhandled Telegram error for update ${ctx.update.update_id}`, err);
+});
+
 registerStartCommand(bot);
 registerAdminCommands(bot);
 registerAdminCallbacks(bot);
@@ -38,37 +43,54 @@ bot.on('text', async (ctx) => {
 const app = express();
 app.use(express.json());
 
+app.get('/', (_req, res) => {
+  res.json({ service: 'telemarket-ai-bot', status: 'running' });
+});
+
 app.get('/health', async (_req, res) => {
   const dbOk = await checkSupabaseConnection();
   res.status(dbOk ? 200 : 503).json({
     status: dbOk ? 'ok' : 'degraded',
     database: dbOk ? 'connected' : 'unreachable',
-    mode: env.USE_WEBHOOK ? 'webhook' : 'polling',
+    mode: env.USE_WEBHOOK && env.WEBHOOK_DOMAIN ? 'webhook' : 'polling',
     timestamp: new Date().toISOString(),
   });
 });
 
 async function bootstrap() {
-  const dbOk = await checkSupabaseConnection();
-  if (!dbOk) {
-    logger.warn('Supabase health check failed on startup. Check SUPABASE_URL and schema.sql.');
+  // Mount webhook route BEFORE app.listen so requests are accepted immediately
+  const useWebhook = env.USE_WEBHOOK && Boolean(env.WEBHOOK_DOMAIN);
+  if (useWebhook) {
+    app.use(env.WEBHOOK_SECRET_PATH, bot.webhookCallback(env.WEBHOOK_SECRET_PATH));
   }
 
-  if (env.USE_WEBHOOK && env.WEBHOOK_DOMAIN) {
+  // Bind HTTP port FIRST so Render detects an open port immediately
+  const server = app.listen(env.PORT, '0.0.0.0', () => {
+    logger.info(`TeleMarket HTTP server listening on port ${env.PORT} (${useWebhook ? 'webhook' : 'polling'} mode)`);
+  });
+
+  const dbOk = await checkSupabaseConnection();
+  if (!dbOk) {
+    logger.warn('Supabase health check failed on startup. Check SUPABASE_URL, schema.sql, and SUPABASE_SERVICE_ROLE_KEY.');
+  }
+
+  if (useWebhook) {
     const hookUrl = `${env.WEBHOOK_DOMAIN.replace(/\/$/, '')}${env.WEBHOOK_SECRET_PATH}`;
-    app.use(env.WEBHOOK_SECRET_PATH, bot.webhookCallback(env.WEBHOOK_SECRET_PATH));
-    await bot.telegram.setWebhook(hookUrl);
-    logger.info(`Webhook registered at ${hookUrl}`);
+    try {
+      await bot.telegram.setWebhook(hookUrl);
+      logger.info(`Webhook registered at ${hookUrl}`);
+    } catch (err) {
+      logger.error('Failed to register Telegram webhook', err);
+    }
   } else {
-    await bot.launch();
+    // Do NOT await bot.launch() because Telegraf polling never resolves until stopped
+    bot.launch()
+      .then(() => logger.info('Bot polling stopped'))
+      .catch((err) => logger.error('Bot polling error', err));
     logger.info('Bot started in long-polling mode');
   }
 
   startCampaignScheduler(bot);
-
-  const server = app.listen(env.PORT, () => {
-    logger.info(`TeleMarket HTTP server listening on port ${env.PORT}`);
-  });
 
   const shutdown = (signal: string) => {
     logger.info(`Received ${signal}. Shutting down gracefully...`);
